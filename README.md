@@ -1,4 +1,4 @@
-# hl-agent — guardrailed Hyperliquid kit for AI agents (v0.2.1)
+# hl-agent — guardrailed Hyperliquid kit for AI agents (v0.2.0)
 
 A Rust **MCP server** that gives your AI agent Hyperliquid market tools, a **dry-run order
 simulator** behind hard guardrail caps, and an OPTIONAL **live-order path**: your own
@@ -11,42 +11,7 @@ mainnet. The kit is MIT-licensed with no warranty: the caps you write and the ag
 at it are yours to own. Rate-limit and tripwire state live in the process and reset when it
 restarts.
 
-## Install
-
-**Prebuilt archive (Linux ARM64, glibc 2.34+):** no Rust toolchain needed.
-
-```sh
-curl -L -O https://github.com/sryantrabot/hl-agent/releases/download/v0.2.1/hl-agent-v0.2.1-aarch64-unknown-linux-gnu.tar.gz
-curl -L -O https://github.com/sryantrabot/hl-agent/releases/download/v0.2.1/hl-agent-v0.2.1-aarch64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c hl-agent-v0.2.1-aarch64-unknown-linux-gnu.tar.gz.sha256
-tar xzf hl-agent-v0.2.1-aarch64-unknown-linux-gnu.tar.gz
-cd hl-agent-v0.2.1
-sha256sum -c MANIFEST.sha256   # every file in this archive, the binary included
-./hl-agent --print-example-config > guardrail.toml   # a config with no checkout
-./hl-agent --check-config --config guardrail.toml
-```
-
-The v0.2.1 release carries `--approve-builder-fee` and `--print-example-config`. If that
-download is missing, the release is not published yet: build from source with the `--branch
-main` line below and retry later. The v0.2.0 archive is a bare executable with neither flag; if you
-installed that one, move to v0.2.1.
-
-**Any other platform (x86_64 Linux, macOS, older ARM), about two minutes:**
-
-```sh
-# branch head: has --approve-builder-fee and --print-example-config today
-cargo install --locked --git https://github.com/sryantrabot/hl-agent --branch main
-# once the v0.2.1 release is published, its tag is the source the archive is built from:
-# cargo install --locked --git https://github.com/sryantrabot/hl-agent --tag v0.2.1
-```
-
-`--locked` matters: without it cargo can resolve newer crates than the committed `Cargo.lock`.
-A C compiler must be installed, because the TLS library builds native code. There is **no
-x86_64 prebuilt archive**: build it with the line above. (The asset named
-`hl-agent-x86_64-unknown-linux-gnu.tar.gz` on the v0.2.0 release page holds an ARM64 binary;
-that name is wrong and the bytes are left in place, as its release notes say.)
-
-**From a checkout:**
+## Install & run
 
 ```sh
 cargo run -p hl-agent                      # read-only market tools only
@@ -54,15 +19,6 @@ cargo run -p hl-agent -- --config examples/guardrail.example.toml   # + dry-run 
 cargo run -p hl-agent -- --testnet         # Hyperliquid testnet API
 cargo run -p hl-agent -- --check-config --config my.toml   # validate caps and exit
 ```
-
-## Flags
-
-`--config <file>` guardrail caps · `--check-config` validate and exit · `--testnet` use the
-testnet API · `--live` enable the real-order tool · `--user <addr>` main wallet the orders
-trade for · `--builder <addr>` builder address · `--fee-tenths-bp <n>` fee, tenths of a bp · `--base <url>` override the API URL.
-`--approve-builder-fee` sign the one-off builder-fee approval and exit · `--print-example-config`
-print the guardrail TOML to stdout. Both are in the v0.2.1 archive and in any build from `main`;
-the v0.2.0 archive predates them. There is no `--help`; this list is it.
 
 ## Wire it to your agent host (quickstart)
 
@@ -89,7 +45,7 @@ printf '%s\n' \
  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
- | ./hl-agent --config guardrail.toml
+ | ./hl-agent --config examples/guardrail.example.toml
 ```
 
 ### Why guardrails (read this before you wire your agent in)
@@ -109,8 +65,8 @@ fixed order, and the first cap broken stops the order:
   retrying blind
 - after each simulated fill: fill status, position after, realized PnL today
 
-Without `--live` the gate runs against the live market with no orders and no keys: your agent
-rehearses, and gets rejected by the same caps that guard its real orders.
+In week 1 the gate runs with no orders and no keys. Your agent rehearses against the live market and gets
+rejected by the same caps that will guard its real orders in week 2.
 
 ## Tools
 
@@ -134,8 +90,7 @@ Response carries `guardrail_decision` (`allow`/`reject` + reason), `fill_status`
 
 ## Guardrails (the point of the kit)
 
-All caps live in one TOML file. Get a starting point from `examples/guardrail.example.toml` in
-the repo, or with no checkout at all: `./hl-agent --print-example-config > guardrail.toml`.
+All caps live in one TOML file (see `examples/guardrail.example.toml`):
 
 - **position cap** — max |position| notional per coin (USD), judged on the position AFTER the
   order using the venue's own signed position on every live order: a sell against a short is
@@ -166,12 +121,11 @@ so the agent can correct itself instead of retrying blind.
   or an entry in that account's `extraAgents`). A wrong `--user` would otherwise leave the
   position and daily-loss caps reading an empty account.
 
-## Builder fee
+## Builder fee (what changes in week 2)
 
 Orders you approve will carry our builder code: `builder: {b: <address>, f: <fee in tenths
 of bp>}` — a 2–5 bp per-trade fee paid to the kit maintainer, capped at approval time and
-revocable by you. It is only collected once that builder address holds the venue's 100 USDC
-minimum, which the maintainer builder does not yet, so treat the fee as zero for now. Mechanics (verified from Hyperliquid docs, 2026-11-04):
+revocable by you. Mechanics (verified from Hyperliquid docs, 2026-11-04):
 
 - You approve **once** from your main wallet via `ApproveBuilderFee` with a max-fee cap;
   revocable anytime.
@@ -179,8 +133,8 @@ minimum, which the maintainer builder does not yet, so treat the fee as zero for
 - Agent (API) wallets sign orders only — no withdrawals, no approvals.
 - Fee evidence is public: daily per-builder fill CSVs on Hyperliquid's stats host.
 
-The local signer and builder-code attachment ship today (see "Placing real orders" below);
-example configs for common agent hosts are the next thing we add.
+Week 2 adds the local signer + builder-code attachment; week 3 ships example configs for
+common agent hosts.
 
 ## License
 
@@ -203,43 +157,34 @@ and then only after every cap in your TOML passes.
   our builder address and can revoke at any time.
 - **Builder code on every order.** `place_order_with_builder` attaches
   `builder: {"b": <our address>, "f": <fee>}`; `f` is tenths of a basis point — our
-  range is 20–50 (2–5 bp), and --approve-builder-fee refuses any --fee-tenths-bp outside
-  1..=50. The venue caps are 10 bp perps and 100 bp spot; spot buys cannot carry a
-  builder fee.
-- **Testnet first.** The binary's default base URL is MAINNET; `--testnet` switches to the
-  testnet API, and every mainnet signature is additionally gated by `HL_ALLOW_MAINNET=1`.
-  `ExchangeClient::testnet` is the constructor the tests and examples use. Nonce errors are
-  returned, never retried (Hyperliquid's nonce window makes blind replays dangerous).
+  range is 20–50 (2–5 bp). The kit enforces the venue caps (10 bp perps, 100 bp spot;
+  spot buys cannot carry a builder fee) and refuses to sign anything over the cap.
+- **Testnet first.** `ExchangeClient::testnet` is the default base; MAINNET exists as
+  a const for explicit operator opt-in only. Nonce errors are returned, never retried
+  (Hyperliquid's nonce window makes blind replays dangerous).
 - **Signature construction is VERIFIED against the official SDKs’ pinned vectors**
   (hyperliquid-rust-sdk + hyperliquid-python-sdk, fetched live 2026-11-05; the
   two SDK exchange_client test vectors + the create_signature EIP-712 vector pass
-  byte-exactly — 60/60 `cargo test -p hl-agent --lib` (includes the approveBuilderFee shape + end-to-end sign-and-recover tests), see the signed-order section above).
+  byte-exactly — 30/30 `cargo test -p hl-agent --lib` (includes the approveBuilderFee shape + end-to-end sign-and-recover tests), see the signed-order section above).
   Mainnet use still requires explicit operator opt-in.
 
 ## Placing real orders (`--live`)
 
-The dry-run simulator stays the default. Real orders need four things you control (plus one venue opt-in for mainnet):
+The dry-run simulator stays the default. Real orders need three things and nothing else:
 
-0. **`--live`** on the command line. Without it the process never reads a key and lists no
-   live tool at all.
 1. **Your own Hyperliquid API wallet key** in the environment as `HL_AGENT_KEY`. API wallets are
    sign-only: they can sign orders, never withdraw, never approve. The key is read from that
    variable only — never a flag, never a file, never `.env` — so it stays out of your shell
    history and the process list.
-2. **`--user`**, your MAIN wallet address: the account the orders trade for. The signed action
-   carries no user field, so the venue cannot catch a wrong `--user`; the kit itself proves the
-   key may trade for that account (its address is `--user`, or an entry in that account's
-   `extraAgents`) and refuses to arm otherwise.
+2. **`--user`**, your MAIN wallet address: the account the orders trade for. The venue compares it
+   with the key, so a wrong pair fails on the first order instead of trading the wrong account.
 3. **A guardrail config** (`--config`). The caps run *before* the signature exists.
-
-Mainnet on top of those four: `HL_ALLOW_MAINNET=1`. The default base URL IS mainnet, so without
-that variable the kit refuses to sign and exits. `--testnet` needs nothing extra.
 
 ```sh
 # testnet first, tiny size, throwaway key
 export HL_AGENT_KEY=0x...            # your API wallet key (sign-only)
-./hl-agent --live --testnet --user 0xYourMainWallet \
-    --config my-guardrail.toml
+cargo run -p hl-agent -- --live --testnet --user 0xYourMainWallet \
+    --config examples/guardrail.example.toml
 # mainnet, only after the testnet run behaved: DROP --testnet and set HL_ALLOW_MAINNET=1.
 # There is no --mainnet flag on the server: mainnet is the default base URL, gated by that
 # env var so it cannot happen by accident.
@@ -268,12 +213,8 @@ Your agent key never leaves your machine and this server never asks for your mai
 
 An order carries our builder address only after YOUR main wallet approves it on the
 venue, and only for the fee you approved — without that approval the order goes out
-with no builder field at all. With it, a fee up to the cap you approved (2 bp by
-default, and this kit never asks above 5 bp) is added to each fill and paid to the
-builder, provided the builder address itself holds at least 100 USDC in perps account
-value in standard account-abstraction mode (a Hyperliquid requirement). The maintainer
-builder is not funded as of this release, so expect no fee to be collected yet. Your
-order and its fill price are unaffected either way. Before any of that works, your **main** wallet approves the
+with no builder field at all. With it, a small fee (2 bp by default, hard-capped at
+10 bp in the kit) lands with the builder when your order fills. Before any of that works, your **main** wallet approves the
 fee once — an API/agent wallet cannot (the venue rejects it by design), and you can
 revoke it at any time from your account.
 
@@ -283,30 +224,19 @@ revoke it at any time from your account.
 # history and in the process list). Read it into the environment without echoing it:
 read -rs HL_MAIN_KEY && export HL_MAIN_KEY
 
-# Use the account that actually trades: the venue refuses this action for an address it has
-# never seen (see the limitation below), so a brand-new throwaway wallet will not work.
-# This is the binary itself: no cargo, no checkout. It needs a build that has the flag
-# (--tag v0.2.1 or --branch main; the v0.2.0 archive does not).
-./hl-agent --approve-builder-fee --fee-tenths-bp 20
+# TESTNET first (safe to rehearse with a throwaway main wallet):
+cargo run -p hl-agent --example approve_builder_fee -- \
+    0x5a229a20D9636a07583D6868FABf4B2903271Ab7 20
 
-# MAINNET is the default base URL, so the line above IS mainnet unless you add --testnet;
-# HL_ALLOW_MAINNET=1 is required there (only 1, true, yes or on count). It signs ONE
-# approveBuilderFee action, then re-reads maxBuilderFee from the venue and prints the
-# approved cap when the approval is active.
-# From a checkout, `cargo run -p hl-agent -- --approve-builder-fee` is the same thing.
+# MAINNET (the example DOES take --mainnet): add --mainnet after the fee and set
+# HL_ALLOW_MAINNET so the opt-in is deliberate.
 ```
 
-The venue is the judge, not this kit: it re-reads your approval on every order before a builder
-field is attached, so an approval you later revoke stops the fee immediately.
-Known limitation: on 2026-11-10 this refused a never-used throwaway wallet with "Multi-sig
-required". If your own funded account returns that too, the venue is not taking a single-key
-approval from you and this command cannot help; use a route the venue accepts. If you would rather not hand this binary your main key, the official Python SDK ships
-the same action (hyperliquid-python-sdk `examples/basic_builder_fee.py`), and anything that lands
-an `ApproveBuilderFee` for 0x5a229a20D9636a07583D6868FABf4B2903271Ab7 works — the kit reads the
-approval from the venue, never from a file.
+You approve once and can revoke it in the Hyperliquid UI at any time. If you would rather not
+handle the key at all, approve the builder in the Hyperliquid UI instead — the kit reads the
+approval from the venue either way.
 
-`--approve-builder-fee` signs the one `approveBuilderFee` action, then checks it landed by
+The example signs the one `approveBuilderFee` action, then checks it landed by
 querying `maxBuilderFee(your_address, builder)` — it prints the approved cap when
-the check passes, and exits non-zero with the venue's own words when it does not. No other
-signature from you is ever needed. Without the approval nothing
-breaks: your orders still go, they just carry no builder field, so you pay the venue alone.
+the check passes. No other signature from you is ever needed, and placing orders
+without the approval simply fails on the venue side.

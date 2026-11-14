@@ -604,3 +604,96 @@ fn a_limit_far_above_the_mark_is_priced_at_the_limit_for_the_order_cap() {
     let mut g2 = Guardrail::new(cfg());
     assert!(g2.allow(&intent("ETH", true, 0.4, Some(2_000.0)), Ctx::simple(1_000_000, Some(2_000.0))).is_allow());
 }
+
+#[test]
+fn a_far_above_market_limit_on_a_reducing_order_does_not_invent_a_flip() {
+    // Critic round 5 (probes 3/4): pricing the POSITION leg at max(limit, mark) made a
+    // far-above-market limit on an exit look like a flip, so the kit refused the user's
+    // own way out. Exposure is measured at the mark (the venue does the same); the ORDER
+    // cap is what prices a limit order at the price it can pay.
+    let mut c_at = cfg();
+    c_at.max_order_notional_usd = 1_000_000.0; // isolate the position cap
+    c_at.max_leverage = 100.0; // and the leverage cap (an exit is not a new bet)
+    let mut g = Guardrail::new(c_at);
+    // Short $12,000 (past the $10,000 cap), buy 0.1 BTC @ limit 500k -> still shrinking.
+    let c = Ctx { now_ms: 1_000, mark: Some(80_000.0), position_notional: Some(12_000.0), position_signed: Some(-12_000.0) };
+    assert!(g.allow(&intent("BTC", true, 0.10, Some(500_000.0)), c).is_allow(), "an exit must not be refused because of its limit price");
+}
+
+#[test]
+fn a_huge_limit_still_cannot_sneak_past_the_order_cap() {
+    // The other half of the same trade-off: the position leg is priced at the mark, so the
+    // ORDER cap must still price the order at max(mark, limit) or a 100x limit slips by.
+    let mut g = Guardrail::new(cfg()); // order cap 1000
+    let d = g.allow(&intent("ETH", true, 0.25, Some(200_000.0)), Ctx::simple(1_000_000, Some(2_000.0)));
+    assert!(!d.is_allow(), "0.25 ETH at limit 200k must blow the $1,000 order cap: {d:?}");
+    assert!(d.rejected_reason().contains("order notional"), "{d:?}");
+}
+
+#[test]
+fn a_position_with_no_side_is_a_reject_not_a_guess() {
+    // Critic round 5 landmine: |position| with no side used to fall back to the absolute
+    // branch, which re-opens the short-doubling hole for any caller that forgets the sign.
+    let mut g = Guardrail::new(cfg());
+    let c = Ctx { now_ms: 1_000, mark: Some(80_000.0), position_notional: Some(12_000.0), position_signed: None };
+    let d = g.allow(&intent("BTC", false, 0.15, None), c);
+    assert!(!d.is_allow(), "an unknown position side must never allow a sell: {d:?}");
+    assert!(d.rejected_reason().contains("position_signed"), "{d:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Daily loss cap must stop NEW risk without trapping the account in the losing
+// position it is trying to exit. Reported by an outside user on
+// sryantrabot/hl-agent#1 (seiryu285, 2026-11-10) and admitted in our own
+// 2026-11-11 answer ("once the cap trips the gate refuses further closes too").
+// ---------------------------------------------------------------------------
+
+fn ctx_pos(now_ms: i64, mark: f64, signed: f64) -> Ctx {
+    Ctx { now_ms, mark: Some(mark), position_notional: Some(signed.abs()), position_signed: Some(signed) }
+}
+
+/// The exit hatch: with the cap already blown, an order that shrinks the
+/// position is allowed, and a `reduce_only` close is allowed on its own word.
+#[test]
+fn daily_loss_cap_still_allows_an_order_that_reduces_the_position() {
+    let mut g = Guardrail::new(cfg()); // daily_loss_cap 50
+    let t = 1_700_000_000_000;
+    g.record_realized_pnl(-50.01, t);
+
+    // short -2000 USD; buy 0.005 at the 80k mark = +400 -> -1600 (strictly smaller)
+    let exit = intent("BTC", true, 0.005, Some(80_000.0));
+    let d = g.allow(&exit, ctx_pos(t + 1, 80_000.0, -2_000.0));
+    assert!(d.is_allow(), "an exit must not be blocked by the loss cap: {d:?}");
+
+    // reduce_only needs no position reading at all (the venue enforces it)
+    let mut ro = intent("BTC", true, 0.004, Some(80_000.0));
+    ro.reduce_only = true;
+    let d = g.allow(&ro, ctx(t + 2, Some(80_000.0)));
+    assert!(d.is_allow(), "reduce_only close must pass the tripped cap: {d:?}");
+}
+
+/// The cap still bites on anything that ADDS or FLIPS risk while it is blown,
+/// and `reduce_only` is the only way through without a known position.
+#[test]
+fn daily_loss_cap_still_refuses_new_risk_and_a_flip() {
+    let mut g = Guardrail::new(cfg());
+    let t = 1_700_000_000_000;
+    g.record_realized_pnl(-50.01, t);
+
+    // sell 0.005 on a short -> -2400, |after| grows: still refused
+    let add = intent("BTC", false, 0.005, Some(80_000.0));
+    let d = g.allow(&add, ctx_pos(t + 1, 80_000.0, -2_000.0));
+    assert!(!d.is_allow(), "adding to a losing day must stay blocked: {d:?}");
+    assert!(d.rejected_reason().contains("daily loss cap"), "{d:?}");
+
+    // buy 0.05 = +4000 against -2000 -> +2000: a flip, |after| is bigger
+    let flip = intent("BTC", true, 0.05, Some(80_000.0));
+    let d = g.allow(&flip, ctx_pos(t + 2, 80_000.0, -2_000.0));
+    assert!(!d.is_allow(), "a flip is new risk, not an exit: {d:?}");
+
+    // no position known and not reduce_only: refuse, never guess
+    let blind = intent("BTC", true, 0.005, Some(80_000.0));
+    let d = g.allow(&blind, ctx(t + 3, Some(80_000.0)));
+    assert!(!d.is_allow(), "an unknown position must not open the hatch: {d:?}");
+    assert!(d.rejected_reason().contains("reduces the position"), "{d:?}");
+}
